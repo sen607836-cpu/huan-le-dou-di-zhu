@@ -1,0 +1,171 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><title>欢乐斗地主</title>
+<style>*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{font-family:"PingFang SC","Microsoft YaHei",sans-serif;background:linear-gradient(180deg,#1d6b3c,#14532d);min-height:100vh;user-select:none;color:#fff}
+#top{display:flex;justify-content:space-between;padding:12px 16px;font-weight:700}
+#top .t{font-size:23px}.pill{background:#fff3;border-radius:20px;padding:4px 12px}
+.opp{display:flex;justify-content:space-between;padding:6px 18px;font-size:17px;font-weight:700}
+#table{margin:8px auto;width:min(96vw,460px);min-height:150px;background:#ffffff18;border:2px dashed #fff5;border-radius:18px;display:flex;align-items:center;justify-content:center;gap:4px;flex-wrap:wrap;padding:12px}
+#msg{text-align:center;font-weight:800;font-size:18px;min-height:30px;color:#ffe082}
+#hand{display:flex;justify-content:center;padding:14px 6px 6px;flex-wrap:wrap;gap:3px}
+.card{width:44px;height:62px;background:#fff;color:#222;border-radius:7px;display:flex;flex-direction:column;align-items:center;justify-content:center;font-weight:800;font-size:17px;cursor:pointer;box-shadow:0 2px 5px #0006;transition:transform .12s}
+.card.red{color:#d32f2f}.card.sel{transform:translateY(-14px);outline:3px solid #ffd166}
+.mini{width:38px;height:54px;font-size:15px;cursor:default}
+#btns{display:flex;gap:10px;justify-content:center;padding:10px}
+button{border:0;border-radius:22px;padding:11px 24px;font-size:17px;font-weight:800;background:#ffb300;color:#5d3a00;box-shadow:0 3px 0 #c68400;cursor:pointer}
+button.ghost{background:#fff;color:#14532d;box-shadow:0 3px 0 #0004}
+button:disabled{opacity:.45}
+#mask{position:fixed;inset:0;background:#000a;display:none;align-items:center;justify-content:center;z-index:9}
+#card2{background:#fff;color:#222;border-radius:22px;padding:28px;text-align:center;width:min(86vw,340px)}
+#card2 h2{font-size:30px;margin-bottom:8px}#card2 p{color:#555;margin-bottom:18px;line-height:1.6}</style></head><body>
+<div id="top"><div class="t">🃏 欢乐斗地主</div><div class="pill" id="beans">欢乐豆 1000</div></div>
+<div class="opp"><div id="oppL">🤖 左家 · 17张</div><div id="oppR">🤖 右家 · 17张</div></div>
+<div id="table"><span style="opacity:.7">牌桌</span></div>
+<div id="msg">你是地主，先出牌！点选手牌</div>
+<div id="hand"></div>
+<div id="btns"><button id="play">出牌</button><button class="ghost" id="pass">不要</button><button class="ghost" id="hint">提示</button></div>
+<div id="mask"><div id="card2"><h2 id="mt"></h2><p id="mp"></p><button id="again">再来一局</button></div></div>
+<script>
+// 简化斗地主: 你是地主20张, 两家AI各17张; 支持单张/对子/三张/顺子(5+)/炸弹/王炸
+const RANKS=['3','4','5','6','7','8','9','10','J','Q','K','A','2'];
+let beans=+localStorage.getItem('ddz-beans')||1000;
+let hands=[[],[],[]],sel=new Set(),lastPlay=null,lastWho=-1,turn=0,over=false,passes=0;
+const $=id=>document.getElementById(id);
+let AC;function beep(f,d=.12,t='sine',v=.15){try{AC=AC||new(window.AudioContext||webkitAudioContext)();const o=AC.createOscillator(),g=AC.createGain();o.type=t;o.frequency.value=f;g.gain.setValueAtTime(v,AC.currentTime);g.gain.exponentialRampToValueAtTime(.001,AC.currentTime+d);o.connect(g).connect(AC.destination);o.start();o.stop(AC.currentTime+d)}catch(e){}}
+function deck(){const d=[];for(let r=0;r<13;r++)for(let s=0;s<4;s++)d.push({r,s});
+ d.push({r:13,s:4},{r:14,s:5});return d.sort(()=>Math.random()-.5)}
+function label(c){return c.r===13?'小王':c.r===14?'大王':RANKS[c.r]}
+function suit(c){return['♠','♥','♣','♦','🃏','👑'][c.s]}
+function deal(){
+ const d=deck();hands=[d.slice(0,20),d.slice(20,37),d.slice(37,54)];
+ hands.forEach(h=>h.sort((a,b)=>b.r-a.r));
+ sel.clear();lastPlay=null;lastWho=-1;turn=0;over=false;passes=0;
+ $('table').innerHTML='<span style="opacity:.7">你是地主，先出牌</span>';
+ msg('你是地主，先出牌！点选手牌');render();
+}
+function msg(t){$('msg').textContent=t}
+function render(){
+ $('beans').textContent='欢乐豆 '+beans;
+ $('oppL').textContent='🤖 左家 · '+hands[1].length+'张';
+ $('oppR').textContent='🤖 右家 · '+hands[2].length+'张';
+ const h=$('hand');h.innerHTML='';
+ hands[0].forEach((c,i)=>{const d=document.createElement('div');
+   d.className='card'+((c.s===1||c.s===3||c.r===14)?' red':'')+(sel.has(i)?' sel':'');
+   d.innerHTML=label(c)+'<small>'+suit(c)+'</small>';
+   d.onclick=()=>{if(over||turn!==0)return;sel.has(i)?sel.delete(i):sel.add(i);beep(600,.06);render()};
+   h.appendChild(d)});
+ $('play').disabled=over||turn!==0;
+ $('pass').disabled=over||turn!==0||!lastPlay||lastWho===0;
+}
+function analyze(cards){
+ if(!cards.length)return null;
+ const rs=cards.map(c=>c.r).sort((a,b)=>a-b),n=rs.length;
+ const cnt={};rs.forEach(r=>cnt[r]=(cnt[r]||0)+1);
+ const groups=Object.entries(cnt).map(([r,c])=>({r:+r,c}));
+ if(n===2&&rs[0]===13&&rs[1]===14)return{type:'rocket',rank:99,n};
+ if(groups.length===1){
+   if(n===1)return{type:'single',rank:rs[0],n};
+   if(n===2)return{type:'pair',rank:rs[0],n};
+   if(n===3)return{type:'triple',rank:rs[0],n};
+   if(n===4)return{type:'bomb',rank:rs[0],n};
+ }
+ if(n>=5&&groups.every(g=>g.c===1)&&rs[n-1]<12&&rs[n-1]-rs[0]===n-1)
+   return{type:'straight',rank:rs[n-1],n};
+ if(n===4&&groups.some(g=>g.c===3))return{type:'triple1',rank:groups.find(g=>g.c===3).r,n};
+ if(n===5&&groups.some(g=>g.c===3)&&groups.some(g=>g.c===2))
+   return{type:'triple2',rank:groups.find(g=>g.c===3).r,n};
+ return null;
+}
+function beats(a,b){ // a 能否压 b
+ if(!b)return true;
+ if(a.type==='rocket')return true;
+ if(b.type==='rocket')return false;
+ if(a.type==='bomb'&&b.type!=='bomb')return true;
+ if(a.type!=='bomb'&&b.type==='bomb')return false;
+ return a.type===b.type&&a.n===b.n&&a.rank>b.rank;
+}
+function showPlay(who,cards){
+ const t=$('table');t.innerHTML='';
+ const name=['你','左家','右家'][who];
+ const tag=document.createElement('div');tag.style.cssText='width:100%;text-align:center;font-weight:800';
+ tag.textContent=name+' 出牌';t.appendChild(tag);
+ cards.forEach(c=>{const d=document.createElement('div');
+   d.className='card mini'+((c.s===1||c.s===3||c.r===14)?' red':'');
+   d.innerHTML=label(c)+'<small>'+suit(c)+'</small>';t.appendChild(d)});
+}
+function doPlay(who,cards){
+ const info=analyze(cards);
+ hands[who]=hands[who].filter(c=>!cards.includes(c));
+ lastPlay=info;lastWho=who;passes=0;showPlay(who,cards);beep(700,.1);
+ if(hands[who].length===0)return end(who);
+ turn=(who+1)%3;render();
+ if(turn!==0)setTimeout(aiTurn,900);else msg('轮到你了');
+}
+function doPass(who){
+ passes++;beep(300,.1);
+ msg(['你','左家','右家'][who]+' 不要');
+ if(passes>=2){lastPlay=null;passes=0;turn=lastWho;
+   msg(['你','左家','右家'][turn]+' 重新领出');
+   render();if(turn!==0)setTimeout(aiTurn,900);return}
+ turn=(who+1)%3;render();
+ if(turn!==0)setTimeout(aiTurn,900);else msg('轮到你了');
+}
+function findMove(hand){
+ // 找能压过 lastPlay 的最小牌型; 领出时出最小单张/对子
+ const byRank={};hand.forEach(c=>{(byRank[c.r]=byRank[c.r]||[]).push(c)});
+ const ranks=Object.keys(byRank).map(Number).sort((a,b)=>a-b);
+ const candidates=[];
+ for(const r of ranks){const g=byRank[r];
+   candidates.push([g[0]]);
+   if(g.length>=2)candidates.push(g.slice(0,2));
+   if(g.length>=3)candidates.push(g.slice(0,3));
+   if(g.length===4)candidates.push(g.slice(0,4));
+ }
+ // 顺子
+ for(let start=0;start<8;start++){const seq=[];
+   for(let r=start;r<12&&byRank[r];r++){seq.push(byRank[r][0]);
+     if(seq.length>=5)candidates.push([...seq])}}
+ if(byRank[13]&&byRank[14])candidates.push([byRank[13][0],byRank[14][0]]);
+ const valid=candidates.map(c=>({cards:c,info:analyze(c)})).filter(x=>x.info);
+ if(!lastPlay){
+   const nonBomb=valid.filter(x=>x.info.type!=='bomb'&&x.info.type!=='rocket');
+   nonBomb.sort((a,b)=>b.cards.length-a.cards.length||a.info.rank-b.info.rank);
+   return nonBomb[0]?.cards||valid[0]?.cards;
+ }
+ const beating=valid.filter(x=>beats(x.info,lastPlay));
+ beating.sort((a,b)=>(a.info.type==='bomb')-(b.info.type==='bomb')||a.info.rank-b.info.rank);
+ // AI 保守: 只剩小牌时不炸
+ if(beating.length&&beating[0].info.type==='bomb'&&hand.length>6&&Math.random()<0.6)return null;
+ return beating[0]?.cards||null;
+}
+function aiTurn(){
+ if(over||turn===0)return;
+ const move=findMove(hands[turn]);
+ if(move)doPlay(turn,move);else doPass(turn);
+}
+$('play').onclick=()=>{
+ if(over||turn!==0)return;
+ const cards=[...sel].map(i=>hands[0][i]);
+ const info=analyze(cards);
+ if(!info)return msg('这牌型不对：单张/对子/三张/顺子/炸弹');
+ if(lastPlay&&!beats(info,lastPlay))return msg('压不过上家，换大一点的');
+ sel.clear();doPlay(0,cards);
+};
+$('pass').onclick=()=>{if(turn===0&&lastPlay&&lastWho!==0){sel.clear();doPass(0)}};
+$('hint').onclick=()=>{
+ if(over||turn!==0)return;
+ const move=findMove(hands[0]);
+ if(!move)return msg('没有能压的牌，点不要');
+ sel.clear();move.forEach(c=>sel.add(hands[0].indexOf(c)));render();
+};
+function end(who){
+ over=true;const win=who===0;const delta=win?300:-200;
+ beans=Math.max(0,beans+delta);localStorage.setItem('ddz-beans',beans);
+ beep(win?880:170,.5,'triangle',.2);render();
+ $('mt').textContent=win?'🏆 地主赢了！':'😭 农民赢了';
+ $('mp').innerHTML=(win?'你打完了所有牌':'输给了'+['','左家','右家'][who])+'<br>欢乐豆 '+(delta>0?'+':'')+delta+' · 现有 '+beans;
+ $('mask').style.display='flex';
+}
+$('again').onclick=()=>{$('mask').style.display='none';deal()};
+deal();
+</script></body></html>
